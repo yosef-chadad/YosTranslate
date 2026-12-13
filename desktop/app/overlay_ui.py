@@ -524,16 +524,30 @@ class ExitTabWindow(QWidget):
                 painter.drawLine(QPointF(cx + s, cy - s + 3), QPointF(cx + s, cy + s))
                 painter.drawLine(QPointF(cx - s + 3, cy + s - 3), QPointF(cx + s + 3, cy + s - 3))
             else:
-                # Crisp vector gear icon
+                # Classic hollow 8-tooth outline gear icon
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawEllipse(QPointF(cx, cy), 4.2, 4.2)
-                for deg in range(0, 360, 45):
-                    rad = math.radians(deg)
-                    r1, r2 = 6.3, 8.6
-                    painter.drawLine(
-                        QPointF(cx + math.cos(rad) * r1, cy + math.sin(rad) * r1),
-                        QPointF(cx + math.cos(rad) * r2, cy + math.sin(rad) * r2),
-                    )
+                gear_path = QPainterPath()
+                r_in = 6.0
+                r_out = 8.6
+                n_teeth = 8
+                step = (2.0 * math.pi) / n_teeth
+                for i in range(n_teeth):
+                    base = i * step - math.pi / 2.0
+                    pts = [
+                        (base - step * 0.28, r_in),
+                        (base - step * 0.16, r_out),
+                        (base + step * 0.16, r_out),
+                        (base + step * 0.28, r_in),
+                    ]
+                    for j, (ang, rad) in enumerate(pts):
+                        pt = QPointF(cx + math.cos(ang) * rad, cy + math.sin(ang) * rad)
+                        if i == 0 and j == 0:
+                            gear_path.moveTo(pt)
+                        else:
+                            gear_path.lineTo(pt)
+                gear_path.closeSubpath()
+                painter.drawPath(gear_path)
+                painter.drawEllipse(QPointF(cx, cy), 2.9, 2.9)
 
 
 class RegionSelectorWindow(QWidget):

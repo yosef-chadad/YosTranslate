@@ -541,6 +541,7 @@ class RegionSelectorWindow(QWidget):
 
     region_confirmed = pyqtSignal(QRect)
     region_cancelled = pyqtSignal()
+    fullscreen_requested = pyqtSignal()
 
     MIN_W = 150
     MIN_H = 90
@@ -565,6 +566,9 @@ class RegionSelectorWindow(QWidget):
         else:
             self._rect = QRect()
 
+        # Edit mode = an existing translation region is shown (move / resize / draw a new one).
+        # Fresh mode = blank screen: the first drawn rectangle starts translating immediately.
+        self._edit_mode = not self._rect.isEmpty()
         self._mode: str | None = None  # "draw" | "move" | handle name
         self._drag_origin = QPoint()
         self._orig_rect = QRect()
@@ -577,7 +581,15 @@ class RegionSelectorWindow(QWidget):
         lay.setContentsMargins(10, 6, 10, 6)
         lay.setSpacing(8)
 
-        self._btn_ok = QPushButton("✓ תרגם אזור זה", self._bar)
+        self._btn_full = QPushButton("חזרה למסך מלא", self._bar)
+        self._btn_full.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_full.setStyleSheet(
+            "QPushButton { background: #1e2a3d; color: #7dd3fc; border: 1px solid #2563eb; border-radius: 8px; padding: 6px 12px; font-size: 13px; }"
+            "QPushButton:hover { background: #26364f; }"
+        )
+        self._btn_full.clicked.connect(self._request_fullscreen)
+
+        self._btn_ok = QPushButton("✓ אישור", self._bar)
         self._btn_ok.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_ok.setStyleSheet(
             "QPushButton { background: #14b8a6; color: #09111a; font-weight: bold; border: none; border-radius: 8px; padding: 6px 14px; font-size: 13px; }"
@@ -594,6 +606,10 @@ class RegionSelectorWindow(QWidget):
         self._btn_cancel.clicked.connect(self._cancel)
 
         lay.addWidget(self._btn_cancel)
+        if self._edit_mode:
+            lay.addWidget(self._btn_full)
+        else:
+            self._btn_full.hide()
         lay.addWidget(self._btn_ok)
         self._bar.adjustSize()
         self._reposition_bar()
@@ -707,9 +723,14 @@ class RegionSelectorWindow(QWidget):
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._mode is not None:
+            was_draw = self._mode == "draw"
             self._mode = None
             if self._rect.width() < self.MIN_W or self._rect.height() < self.MIN_H:
                 self._rect = QRect()
+            elif was_draw:
+                # A freshly drawn rectangle starts translating right away - no extra confirmation.
+                self._confirm()
+                return
             self._reposition_bar()
             self.update()
 
@@ -738,6 +759,10 @@ class RegionSelectorWindow(QWidget):
         self.hide()
         self.region_cancelled.emit()
 
+    def _request_fullscreen(self) -> None:
+        self.hide()
+        self.fullscreen_requested.emit()
+
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -754,7 +779,10 @@ class RegionSelectorWindow(QWidget):
         painter.fillPath(dim, QColor(8, 12, 18, 125))
 
         # Top hint badge
-        hint = "גרור לסימון ריבוע לתרגום • גרור מבפנים להזזה ומהקצוות להגדלה/הקטנה • Esc לביטול"
+        if self._edit_mode:
+            hint = "גרור מבחוץ לסימון חדש (מתרגם מיד) • גרור מבפנים להזזה ומהקצוות להגדלה/הקטנה • Esc לביטול"
+        else:
+            hint = "סמן ריבוע על המסך (כמו צילום מסך) והתרגום מתחיל מיד • Esc לביטול"
         font = QFont("Segoe UI", 10)
         painter.setFont(font)
         fm = QFontMetricsF(font)

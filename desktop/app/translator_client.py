@@ -104,7 +104,10 @@ class TranslatorClient:
         if not missing_texts:
             return {}
 
-        unique_texts = list(dict.fromkeys(missing_texts))
+        # Never translate (or overwrite) text that already contains Hebrew
+        unique_texts = [t for t in dict.fromkeys(missing_texts) if not _HEBREW_RE.search(t)]
+        if not unique_texts:
+            return {}
         combined: dict[str, str] = {}
 
         for i in range(0, len(unique_texts), chunk_size):

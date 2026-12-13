@@ -1,16 +1,29 @@
 """Sleek centered, opaque, rounded Hebrew settings dialog with smooth animated toggle switches."""
 
 import webbrowser
+from pathlib import Path
 from PyQt6.QtCore import (
     QEasingCurve,
     QPoint,
+    QPointF,
     QPropertyAnimation,
     QRectF,
     Qt,
     pyqtProperty,
     pyqtSignal,
 )
-from PyQt6.QtGui import QColor, QCursor, QFont, QGuiApplication, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import (
+    QColor,
+    QCursor,
+    QFont,
+    QFontMetricsF,
+    QGuiApplication,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -32,6 +45,62 @@ SOLID_PALETTE = [
     ("#22C55E", "ירוק"),
     ("#F43F5E", "אדום"),
 ]
+
+
+class LogoText(QWidget):
+    """Background-free colourful 'YosTranslate!' wordmark (fallback when the logo image is not installed)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(190, 46)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+
+        yos_font = QFont("Segoe UI", 24, QFont.Weight.Black)
+        yos_font.setItalic(True)
+        tr_font = QFont("Segoe UI", 17, QFont.Weight.Bold)
+        base_y = 34.0
+        x = 4.0
+
+        grad = QLinearGradient(x, 0.0, x + 60.0, 46.0)
+        grad.setColorAt(0.0, QColor("#00F5D4"))
+        grad.setColorAt(1.0, QColor("#38BDF8"))
+        path = QPainterPath()
+        path.addText(x, base_y, yos_font, "Yos")
+        p.fillPath(path, grad)
+        x += QFontMetricsF(yos_font).horizontalAdvance("Yos") + 2.0
+
+        p.setFont(tr_font)
+        p.setPen(QColor("#E2E8F0"))
+        p.drawText(QPointF(x, base_y - 1.0), "Translate")
+        x += QFontMetricsF(tr_font).horizontalAdvance("Translate") + 2.0
+
+        bang_font = QFont("Segoe UI", 24, QFont.Weight.Black)
+        bang_path = QPainterPath()
+        bang_path.addText(x, base_y, bang_font, "!")
+        p.fillPath(bang_path, QColor("#00F5D4"))
+
+
+def _build_logo_widget() -> QWidget:
+    """Uses the installed transparent logo (assets/icon.png) or a painted colourful wordmark."""
+    here = Path(__file__).resolve().parent
+    for cand in (here.parent / "assets" / "icon.png", here / "assets" / "icon.png"):
+        try:
+            if cand.exists():
+                pm = QPixmap(str(cand))
+                if not pm.isNull():
+                    lbl = QLabel()
+                    lbl.setPixmap(pm.scaledToHeight(50, Qt.TransformationMode.SmoothTransformation))
+                    lbl.setStyleSheet("background: transparent; border: none;")
+                    lbl.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+                    return lbl
+        except Exception:
+            pass
+    return LogoText()
 
 
 class ToggleSwitch(QWidget):
@@ -166,9 +235,7 @@ class SettingsDialog(QWidget):
 
         # Header
         hdr = QHBoxLayout()
-        title = QLabel("הגדרות YosTranslate")
-        title.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
-        title.setStyleSheet("color: #F8FAFC;")
+        title = _build_logo_widget()
         btn_close_x = QPushButton("✕")
         btn_close_x.setFixedSize(30, 30)
         btn_close_x.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))

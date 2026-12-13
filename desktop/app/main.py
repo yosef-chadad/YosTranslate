@@ -238,16 +238,9 @@ class LiveTranslatorController(QObject):
 
     @pyqtSlot()
     def _on_region_button_clicked(self) -> None:
-        if bool(self._settings.get("region_mode", False)) and self._active_region is not None:
-            # Turn OFF custom region mode -> expand back to full screen immediately and persist
-            self._settings["region_mode"] = False
-            save_settings(self._settings)
-            if self._settings_dialog is not None:
-                self._settings_dialog.sync_settings(self._settings)
-            self._apply_active_region(None)
-        else:
-            # Open interactive region cropper
-            self._launch_region_selector(activating=False)
+        # While translating: re-open the selector. With an active region it shows that region so it can
+        # be moved / resized, and drawing a new rectangle replaces it. In full-screen mode it starts blank.
+        self._launch_region_selector(activating=False)
 
     def _get_saved_qrect(self) -> QRect | None:
         raw = self._settings.get("last_region")
@@ -287,7 +280,10 @@ class LiveTranslatorController(QObject):
             self._border_overlay.hide()
             self._exit_tab.hide()
 
-        sel = RegionSelectorWindow(initial_rect=self._get_saved_qrect())
+        # On activation the selector always starts blank (never re-uses the previous rectangle);
+        # while already translating it shows the current region so it can be moved or resized.
+        initial = None if activating else (self._active_region if self._active else None)
+        sel = RegionSelectorWindow(initial_rect=initial)
         self._region_selector = sel
 
         def _on_ok(rect: QRect) -> None:
@@ -309,6 +305,19 @@ class LiveTranslatorController(QObject):
                 self._inplace_overlay.show()
                 self._border_overlay.show()
                 self._exit_tab.show()
+
+        def _on_fullscreen() -> None:
+            self._settings["region_mode"] = False
+            save_settings(self._settings)
+            if self._settings_dialog is not None:
+                self._settings_dialog.sync_settings(self._settings)
+            if self._active:
+                self._inplace_overlay.show()
+                self._border_overlay.show()
+                self._exit_tab.show()
+                self._apply_active_region(None)
+
+        sel.fullscreen_requested.connect(_on_fullscreen)
 
         sel.region_confirmed.connect(_on_ok)
         sel.region_cancelled.connect(_on_cancel)

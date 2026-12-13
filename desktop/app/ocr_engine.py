@@ -64,6 +64,71 @@ def _is_translatable_english(text: str) -> bool:
     return True
 
 
+def _is_garbage_word(text: str) -> bool:
+    """True for tokens the English OCR typically hallucinates when it 'reads' Hebrew letters."""
+    c = text.strip(".,!?:;'\"()[]{}•+-/\\")
+    if not c:
+        return False
+    if re.fullmatch(r"[A-Za-z]{2,}", c):
+        if _WEIRD_CASE_RE.match(c):
+            return True
+        return (not _VOWEL_RE.search(c)) and not c.isupper()
+    return bool(_NOISY_MIX_RE.search(c))
+
+
+def _english_runs(words: list) -> list[list]:
+    """Groups consecutive clean English words of one OCR line into runs that contain real Latin letters.
+
+    Words with Hebrew characters, and the garbage tokens the English OCR invents for Hebrew letters,
+    split the line. So existing Hebrew is never covered or rewritten; only the English runs next to
+    it get translated in place. On such mixed lines loose punctuation/number tokens at the edges of
+    a run are trimmed and a run must be clearly English (2+ words, or one real word of 4+ letters).
+    """
+    def _is_sep(w) -> bool:
+        t = str(w.text)
+        return bool(_HEBREW_RE.search(t)) or _is_garbage_word(t)
+
+    mixed = any(_is_sep(w) for w in words)
+    runs: list[list] = []
+    current: list = []
+    for w in words:
+        if _is_sep(w):
+            if current:
+                runs.append(current)
+                current = []
+        else:
+            current.append(w)
+    if current:
+        runs.append(current)
+
+    cleaned: list[list] = []
+    for run in runs:
+        if mixed:
+            while run and not _LATIN_CHAR_RE.search(str(run[0].text)):
+                run = run[1:]
+            while run and not _LATIN_CHAR_RE.search(str(run[-1].text)):
+                run = run[:-1]
+            if not run:
+                continue
+            if len(run) == 1:
+                only = str(run[0].text).strip(".,!?:;'\"()[]{}•+-/\\")
+                # A lone word next to Hebrew must look like a real word (e.g. 'Settings'), not OCR noise
+                if not re.fullmatch(r"[A-Z]?[a-z]{3,}", only) or not _VOWEL_RE.search(only):
+                    continue
+            else:
+                good = sum(
+                    1
+                    for w in run
+                    if re.fullmatch(r"[A-Za-z]{2,}", str(w.text).strip(".,!?:;'\"()[]{}•+-/\\"))
+                    and _VOWEL_RE.search(str(w.text))
+                )
+                if good * 2 < len(run) or good < 1:
+                    continue
+        if run and any(_LATIN_CHAR_RE.search(str(w.text)) for w in run):
+            cleaned.append(run)
+    return cleaned
+
+
 @dataclass(slots=True)
 class OcrTextBlock:
     """Represents a single detected line of text with its screen bounds, colors, weight, and ink height."""
@@ -192,42 +257,46 @@ class WindowsOcrEngine:
         blocks: list[OcrTextBlock] = []
 
         for line in result.lines:
-            text = line.text.strip()
-            if not text or not _is_translatable_english(text):
-                continue
-
             words = list(line.words)
             if not words:
                 continue
 
-            min_x = int(min(w.bounding_rect.x for w in words))
-            min_y = int(min(w.bounding_rect.y for w in words))
-            max_x = int(max(w.bounding_rect.x + w.bounding_rect.width for w in words))
-            max_y = int(max(w.bounding_rect.y + w.bounding_rect.height for w in words))
+            # Split each OCR line into runs of English-only words. Words containing Hebrew act as
+            # hard separators, so existing Hebrew is never covered or rewritten; only the English
+            # runs next to it get translated in place.
+            for run_words in _english_runs(words):
+                text = " ".join(str(w.text) for w in run_words).strip()
+                if not text or not _is_translatable_english(text):
+                    continue
 
-            w_px = max_x - min_x
-            h_px = max_y - min_y
-            if w_px < 8 or h_px < 6:
-                continue
+                min_x = int(min(w.bounding_rect.x for w in run_words))
+                min_y = int(min(w.bounding_rect.y for w in run_words))
+                max_x = int(max(w.bounding_rect.x + w.bounding_rect.width for w in run_words))
+                max_y = int(max(w.bounding_rect.y + w.bounding_rect.height for w in run_words))
 
-            bg_rgb, fg_rgb, is_bold, ink_h = _sample_colors_and_weight(
-                rgb_arr, min_x, min_y, w_px, h_px
-            )
-            blocks.append(
-                OcrTextBlock(
-                    text=text,
-                    x=min_x,
-                    y=min_y,
-                    width=w_px,
-                    height=h_px,
-                    bg_rgb=bg_rgb,
-                    fg_rgb=fg_rgb,
-                    is_bold=is_bold,
-                    ink_height=ink_h,
+                w_px = max_x - min_x
+                h_px = max_y - min_y
+                if w_px < 8 or h_px < 6:
+                    continue
+
+                bg_rgb, fg_rgb, is_bold, ink_h = _sample_colors_and_weight(
+                    rgb_arr, min_x, min_y, w_px, h_px
                 )
-            )
-            if len(blocks) >= max_blocks:
-                break
+                blocks.append(
+                    OcrTextBlock(
+                        text=text,
+                        x=min_x,
+                        y=min_y,
+                        width=w_px,
+                        height=h_px,
+                        bg_rgb=bg_rgb,
+                        fg_rgb=fg_rgb,
+                        is_bold=is_bold,
+                        ink_height=ink_h,
+                    )
+                )
+                if len(blocks) >= max_blocks:
+                    return blocks
 
         return blocks
 

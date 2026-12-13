@@ -112,7 +112,10 @@ class TranslatorClient:
         if not missing_texts:
             return {}
 
-        unique_texts = list(dict.fromkeys(missing_texts))
+        # Never translate (or overwrite) text that already contains Hebrew
+        unique_texts = [t for t in dict.fromkeys(missing_texts) if not _HEBREW_RE.search(t)]
+        if not unique_texts:
+            return {}
         combined: dict[str, str] = {}
 
         # Resolve known UI glossary items in 0ms without network requests

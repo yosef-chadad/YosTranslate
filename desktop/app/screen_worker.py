@@ -51,6 +51,7 @@ class _TrackedItem:
     is_bold: bool
     ink_height: float
     band: str  # "left" or "main"
+    fallback_hebrew: str = ""
 
 
 def _frame_to_luma_1x12(frame) -> np.ndarray:
@@ -260,6 +261,20 @@ class ScreenTranslationWorker(QThread):
                 )
             else:
                 uncached.append(item.orig_text)
+                if item.fallback_hebrew:
+                    ready.append(
+                        TranslatedBlock(
+                            x=item.x,
+                            y=item.y,
+                            width=item.width,
+                            height=item.height,
+                            hebrew_text=item.fallback_hebrew,
+                            bg_rgb=item.bg_rgb,
+                            fg_rgb=item.fg_rgb,
+                            is_bold=item.is_bold,
+                            ink_height=item.ink_height,
+                        )
+                    )
         return ready, uncached
 
     def _emit_live_blocks(self) -> None:
@@ -352,6 +367,16 @@ class ScreenTranslationWorker(QThread):
                         )
                     )
 
+                old_items = self._tracked_items
+                for item in new_items:
+                    if not self._translator.get_cached(item.orig_text):
+                        for old in old_items:
+                            if abs(old.y - item.y) <= 10.0 and abs(old.x - item.x) <= 28.0:
+                                old_heb = self._translator.get_cached(old.orig_text) or old.fallback_hebrew
+                                if old_heb:
+                                    item.fallback_hebrew = old_heb
+                                    break
+
                 self._tracked_items = new_items
                 ready, uncached = self._build_ready_blocks_locked()
                 to_fetch = [t for t in uncached if t not in self._in_flight_texts]
@@ -399,7 +424,7 @@ class ScreenTranslationWorker(QThread):
             dy_px, ratio, p45_mad, zero_p45 = _estimate_scroll_dy(prev_b, curr_b)
             if abs(dy_px) >= 2 and zero_p45 >= 1.2 and ratio <= 0.52 and p45_mad <= 4.8:
                 scroll_deltas[name] = dy_px / scale
-            elif raw_mad >= 3.5:
+            elif zero_p45 >= 12.0 and raw_mad >= 18.0:
                 cleared_bands.add(name)
 
         if not any_changed:
